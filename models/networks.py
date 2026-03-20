@@ -451,6 +451,44 @@ class UnetGenerator(nn.Module):
     def forward(self, input):
         """Standard forward"""
         return self.model(input)
+        
+
+class SpecklePhysicalGenerator(nn.Module):
+    """
+    论文中的前向物理模型：y = x + h * (nx)
+    将高质量超声图像 (A域) 退化为带有斑点伪影的低质量图像 (B域)
+    """
+    def __init__(self, kernel_size=31):
+        super(SpecklePhysicalGenerator, self).__init__()
+        # 1. 论文中提到的 h：一个可学习的线性卷积核 (31x31)，用于模拟点扩散函数(PSF)造成的空间模糊
+        # padding 保证卷积前后图像尺寸不变
+        self.h = nn.Conv2d(in_channels=1, out_channels=1, 
+                           kernel_size=kernel_size, padding=kernel_size//2, bias=False)
+        
+        # 2. 论文中提到的 \lambda (噪声强度参数)：作为一个可学习的标量参数
+        # 初始值设为 0.1，让网络自己在训练中寻找最佳的噪声强度
+        self.noise_lambda = nn.Parameter(torch.tensor(0.1))
+
+    def forward(self, x):
+        # x: 高质量清晰图像 (A域)
+        
+        # 1. 生成高斯噪声 n ~ N(0, 1)，并乘以强度参数 lambda
+        n = torch.randn_like(x) * self.noise_lambda
+        
+        # 2. 生成乘性噪声 nx (按元素相乘)
+        # 注意：由于网络输入的 x 通常被归一化在 [-1, 1]，为了物理上的合理性，
+        # 我们先将其临时偏移到 [0, 2] 保证非负，乘完噪声后再算
+        x_positive = x + 1.0 
+        nx = n * x_positive
+        
+        # 3. 经过 PSF 模糊: h * (nx)
+        hnx = self.h(nx)
+        
+        # 4. 最终合成: y = x + h * (nx)
+        y = x + hnx
+        
+        # 为了防止数值溢出破坏 Tanh 的 [-1, 1] 范围，使用 torch.clamp 截断
+        return torch.clamp(y, -1.0, 1.0)
 
 
 class UnetSkipConnectionBlock(nn.Module):
@@ -586,3 +624,6 @@ class PixelDiscriminator(nn.Module):
     def forward(self, input):
         """Standard forward."""
         return self.net(input)
+
+
+
