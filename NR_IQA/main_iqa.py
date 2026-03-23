@@ -1,5 +1,6 @@
 # NR_IQA/main_iqa.py
 import os
+import numpy as np
 import wandb
 from option_iqa import IQAOptions
 from core_evaluator import DualGeneratorIQAEngine
@@ -18,7 +19,6 @@ def main():
     print("\n>> 初始化数据管线和自定义网络...")
     preprocessor = DataPreprocessorFactory.get_preprocessor(opt.input_nc)
     
-    # 传入拼接好的路径
     netG_A = ModelFactory.create_model(opt.model_type, model_A_path, opt.device, opt.input_nc)
     netG_B = ModelFactory.create_model(opt.model_type, model_B_path, opt.device, opt.input_nc)
 
@@ -32,6 +32,9 @@ def main():
         "Quality Score", "Defect Score"
     ])
     
+    # === 收集所有的质量分数 ===
+    all_quality_scores = []
+
     # 5. 执行批量评估
     print("\n>> 开始执行批量打分任务...")
     valid_extensions = ('.png', '.jpg', '.jpeg', '.bmp', '.tif')
@@ -46,6 +49,9 @@ def main():
         img_tensor = DataPreprocessorFactory.load_and_process(img_path, preprocessor)
         q_score, d_score, fake_B_tensor, fake_A_tensor = evaluator.evaluate_tensor(img_tensor)
         
+        # 记录分数
+        all_quality_scores.append(q_score)
+
         real_img_np = evaluator.tensor2im(img_tensor)
         degraded_img_np = evaluator.tensor2im(fake_B_tensor)
         restored_img_np = evaluator.tensor2im(fake_A_tensor)
@@ -58,9 +64,71 @@ def main():
             q_score, d_score
         )
 
-    wandb.log({"Quality Evaluation Results": eval_table})
+    # ==========================================
+    # === 6. 统计大盘分布与去极值均值计算 ===
+    # ==========================================
+    print("\n" + "="*45)
+    print("📊 数据集质量分数大盘统计")
+    print("="*45)
+    
+    total_imgs = len(all_quality_scores)
+    if total_imgs > 0:
+        scores_array = np.array(all_quality_scores)
+        
+        # --- A. 计算区间分布 ---
+        bins = list(range(0, 101, 10)) 
+        hist, bin_edges = np.histogram(scores_array, bins=bins)
+        
+        dist_table = wandb.Table(columns=["Score Range", "Count", "Percentage (%)"])
+        print(f"{'分数区间':<12} | {'数量':<8} | {'占比':<8}")
+        print("-" * 45)
+        for i in range(len(hist)):
+            range_str = f"{bin_edges[i]}-{bin_edges[i+1]}"
+            count = hist[i]
+            percentage = (count / total_imgs) * 100
+            print(f"{range_str:<14} | {count:<10} | {percentage:.2f}%")
+            dist_table.add_data(range_str, count, round(percentage, 2))
+            
+        print("-" * 45)
+        
+        # --- B. 去除离群点并计算稳健均值 (IQR 方法) ---
+        q1 = np.percentile(scores_array, 25)
+        q3 = np.percentile(scores_array, 75)
+        iqr = q3 - q1
+        
+        # 定义正常值范围边界
+        lower_bound = q1 - 1.5 * iqr
+        upper_bound = q3 + 1.5 * iqr
+        
+        # 筛选出健康数据和离群数据
+        valid_scores = scores_array[(scores_array >= lower_bound) & (scores_array <= upper_bound)]
+        outliers_count = total_imgs - len(valid_scores)
+        
+        # 计算各种均值
+        raw_mean = np.mean(scores_array)
+        robust_mean = np.mean(valid_scores) if len(valid_scores) > 0 else raw_mean
+
+        print(f"📈 原始平均分 (包含极值)  : {raw_mean:.2f}")
+        print(f"🔍 剔除离群点数量        : {outliers_count} 张 (正常范围: {max(0, lower_bound):.2f} ~ {min(100, upper_bound):.2f})")
+        print(f"⭐ 稳健平均分 (去极值后)  : {robust_mean:.2f}")
+        print("="*45)
+        
+        # 将图表和稳健均值一并记录到 WandB
+        wandb.log({
+            "Quality Evaluation Results": eval_table,
+            "Score Distribution Chart": wandb.plot.bar(dist_table, "Score Range", "Count", title="Quality Score Distribution")
+        })
+        
+        # 将最终的核心指标记录到 WandB Summary 中，方便在控制台对比不同模型的性能
+        wandb.run.summary["raw_mean_score"] = round(raw_mean, 2)
+        wandb.run.summary["robust_mean_score"] = round(robust_mean, 2)
+        wandb.run.summary["outliers_removed"] = outliers_count
+
+    else:
+        print("⚠️ 未找到任何有效图像，无法统计！")
+
     wandb.finish()
-    print(">> 评估任务完美收官！")
+    print(">> 评估任务完美收官！统计分布与稳健均值已同步至 WandB。")
 
 if __name__ == '__main__':
     main()
