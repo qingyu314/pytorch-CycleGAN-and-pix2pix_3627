@@ -155,6 +155,9 @@ def define_G(input_nc, output_nc, ngf, netG, norm="batch", use_dropout=False, in
         net = UnetGenerator(input_nc, output_nc, 7, ngf, norm_layer=norm_layer, use_dropout=use_dropout)
     elif netG == "unet_256":
         net = UnetGenerator(input_nc, output_nc, 8, ngf, norm_layer=norm_layer, use_dropout=use_dropout)
+    elif netG == 'speckle_physical':
+        # 物理模型只处理单通道 (nc=1)，所以不需要传入 input_nc 等参数
+        net = SpecklePhysicalGenerator(kernel_size=31)
     else:
         raise NotImplementedError("Generator model name [%s] is not recognized" % netG)
     return net
@@ -453,43 +456,40 @@ class UnetGenerator(nn.Module):
         return self.model(input)
         
 
+import torch.nn.functional as F
+
 class SpecklePhysicalGenerator(nn.Module):
-    """
-    论文中的前向物理模型：y = x + h * (nx)
-    将高质量超声图像 (A域) 退化为带有斑点伪影的低质量图像 (B域)
-    """
     def __init__(self, kernel_size=31):
         super(SpecklePhysicalGenerator, self).__init__()
-        # 1. 论文中提到的 h：一个可学习的线性卷积核 (31x31)，用于模拟点扩散函数(PSF)造成的空间模糊
-        # padding 保证卷积前后图像尺寸不变
-        self.h = nn.Conv2d(in_channels=1, out_channels=1, 
-                           kernel_size=kernel_size, padding=kernel_size//2, bias=False)
+        # 1. 可训练的空间模糊核 h (对应 PSF)，尺寸 31x31
+        # 初始化为很小的随机数
+        self.h = nn.Parameter(torch.randn(1, 1, kernel_size, kernel_size) * 0.01)
         
-        # 2. 论文中提到的 \lambda (噪声强度参数)：作为一个可学习的标量参数
-        # 初始值设为 0.1，让网络自己在训练中寻找最佳的噪声强度
-        self.noise_lambda = nn.Parameter(torch.tensor(0.1))
+        # 2. 可训练的噪声强度 \lambda
+        self.lambda_noise = nn.Parameter(torch.tensor(0.1))
+        
+        # 保持卷积后图像尺寸不变的 padding
+        self.pad = kernel_size // 2
 
     def forward(self, x):
-        # x: 高质量清晰图像 (A域)
+        """
+        x: 高质量图像 (Domain A), 值域通常在 [-1, 1]
+        """
+        # 生成标准正态分布噪声 N(0, 1)
+        noise = torch.randn_like(x)
         
-        # 1. 生成高斯噪声 n ~ N(0, 1)，并乘以强度参数 lambda
-        n = torch.randn_like(x) * self.noise_lambda
+        # 计算 (nx): 噪声 * 原图 * 强度参数
+        # 注意：这里的乘法是逐像素点乘 (element-wise)
+        nx = noise * x * self.lambda_noise
         
-        # 2. 生成乘性噪声 nx (按元素相乘)
-        # 注意：由于网络输入的 x 通常被归一化在 [-1, 1]，为了物理上的合理性，
-        # 我们先将其临时偏移到 [0, 2] 保证非负，乘完噪声后再算
-        x_positive = x + 1.0 
-        nx = n * x_positive
+        # 计算 h * (nx): 对噪声进行空间模糊 (卷积)
+        hnx = F.conv2d(nx, self.h, padding=self.pad)
         
-        # 3. 经过 PSF 模糊: h * (nx)
-        hnx = self.h(nx)
-        
-        # 4. 最终合成: y = x + h * (nx)
+        # 物理退化叠加 y = x + h * (nx)
         y = x + hnx
         
-        # 为了防止数值溢出破坏 Tanh 的 [-1, 1] 范围，使用 torch.clamp 截断
+        # 将输出强制截断在 [-1, 1] 范围内，对齐标准 CycleGAN 的输入域
         return torch.clamp(y, -1.0, 1.0)
-
 
 class UnetSkipConnectionBlock(nn.Module):
     """Defines the Unet submodule with skip connection.

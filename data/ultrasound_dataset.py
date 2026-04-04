@@ -4,21 +4,6 @@ from data.image_folder import make_dataset
 from PIL import Image
 import random
 
-def center_crop_square(img):
-    """
-    辅助函数：以最短边为边长，从图像绝对中心裁剪出一个最大的正方形
-    """
-    width, height = img.size
-    short_edge = min(width, height)
-    
-    # 计算居中裁剪的四个边界坐标
-    left = (width - short_edge) // 2
-    top = (height - short_edge) // 2
-    right = left + short_edge
-    bottom = top + short_edge
-    
-    return img.crop((left, top, right, bottom))
-
 
 class UltrasoundDataset(BaseDataset):
     """
@@ -33,7 +18,8 @@ class UltrasoundDataset(BaseDataset):
         """Add new dataset-specific options, and rewrite default values for existing options."""
         # 超声图像为单通道灰度图，重写输入输出通道的默认值
         parser.set_defaults(input_nc=1, output_nc=1)
-        # 保持预处理模式为纯 'resize'，因为裁剪动作我们会在 __getitem__ 中手动完成
+        # 核心修改：将预处理模式改为纯 'resize' (默认会缩放至 load_size，即 256)
+        # 这样 get_transform 就会跳过所有的 crop 操作，完美满足你的需求
         parser.set_defaults(preprocess='resize', load_size=256)
         return parser
 
@@ -81,12 +67,7 @@ class UltrasoundDataset(BaseDataset):
         A_img = Image.open(A_path).convert('RGB')
         B_img = Image.open(B_path).convert('RGB')
         
-        # === 核心修改区：在送入 transform 前进行中心正方形裁剪 ===
-        A_img = center_crop_square(A_img)
-        B_img = center_crop_square(B_img)
-        # ==========================================================
-        
-        # apply image transformation (此时传入的已经是正方形，resize 会等比例平滑缩放至 256x256)
+        # apply image transformation
         A = self.transform_A(A_img)
         B = self.transform_B(B_img)
 

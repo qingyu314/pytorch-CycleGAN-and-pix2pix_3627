@@ -11,6 +11,8 @@ def main():
     # 1. 解析命令行参数
     opt = IQAOptions().parse()
 
+    is_physical = opt.physical.lower() == 'y'
+
     # 自动拼接出 A 和 B 的完整权重路径
     model_A_path = os.path.join(opt.checkpoints_dir, 'latest_net_G_A.pth')
     model_B_path = os.path.join(opt.checkpoints_dir, 'latest_net_G_B.pth')
@@ -22,8 +24,13 @@ def main():
     netG_A = ModelFactory.create_model(opt.model_type, model_A_path, opt.device, opt.input_nc)
     netG_B = ModelFactory.create_model(opt.model_type, model_B_path, opt.device, opt.input_nc)
 
+    if is_physical:
+        print(">> [物理退化模式] 已开启：将忽略 G_A，使用 G_B 单臂残差评估算法...")
+    else:
+        print(">> [普通双向模式] 已开启：使用 G_A 和 G_B 双臂比例评估算法...")
+
     # 3. 依赖注入：构建核心评估器
-    evaluator = DualGeneratorIQAEngine(netG_A, netG_B, device=opt.device)
+    evaluator = DualGeneratorIQAEngine(netG_A, netG_B, is_physical=is_physical, device=opt.device)
 
     # 4. 初始化 WandB
     wandb.init(project=opt.project_name, name=f"eval_nc{opt.input_nc}_{os.path.basename(opt.checkpoints_dir.strip('/'))}")

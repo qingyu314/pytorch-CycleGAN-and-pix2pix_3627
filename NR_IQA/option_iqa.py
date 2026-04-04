@@ -24,6 +24,9 @@ class IQAOptions:
         # WandB 实验记录参数
         self.parser.add_argument('--project_name', type=str, default='IQA_Evaluation', help='WandB 项目名称')
 
+        self.parser.add_argument('-p', '--physical', type=str, default='n', choices=['y', 'n'],
+                                 help='是否为物理退化版本。传 y 则仅使用 G_B 进行单臂打分。')
+
     def parse(self):
         opt = self.parser.parse_args()
         print("-------------- 评估参数配置 --------------")
