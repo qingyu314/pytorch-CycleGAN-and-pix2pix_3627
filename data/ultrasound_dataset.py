@@ -20,7 +20,7 @@ class UltrasoundDataset(BaseDataset):
         parser.set_defaults(input_nc=1, output_nc=1)
         # 核心修改：将预处理模式改为纯 'resize' (默认会缩放至 load_size，即 256)
         # 这样 get_transform 就会跳过所有的 crop 操作，完美满足你的需求
-        parser.set_defaults(preprocess='resize', load_size=256)
+        parser.set_defaults(preprocess='resize', load_size=512)
         return parser
 
     def __init__(self, opt):

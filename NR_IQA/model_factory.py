@@ -10,22 +10,34 @@ from models import networks
 
 class ModelFactory:
     @classmethod
-    def create_model(cls, model_type: str, weight_path: str, device: str, input_nc: int):
-        """根据传入的 input_nc 动态构建对应通道数的模型"""
-        
+    def create_G_model(cls, model_type: str, weight_path: str, device: str, input_nc: int):
+        """动态构建生成器模型"""
         if model_type == "resnet_9blocks":
             net = networks.define_G(
                 input_nc=input_nc, output_nc=input_nc, ngf=64, netG='resnet_9blocks',
                 norm='instance', use_dropout=False, init_type='normal', init_gain=0.02
             )
         else:
-            raise ValueError(f"未知的模型类型: {model_type}")
+            raise ValueError(f"未知的生成器类型: {model_type}")
 
-        net = cls._load_weights(net, weight_path, device)
-        return net
+        return cls._load_weights(net, weight_path, device)
+
+    @classmethod
+    def create_D_model(cls, netD_type: str, weight_path: str, device: str, input_nc: int, ndf: int, n_layers_D: int):
+        """动态构建判别器模型"""
+        # 注意: 判别器的输入通道通常是生成器的 input_nc (条件GAN是 input_nc + output_nc，但 CycleGAN 是 input_nc)
+        net = networks.define_D(
+            input_nc=input_nc, ndf=ndf, netD=netD_type, n_layers_D=n_layers_D,
+            norm='instance', init_type='normal', init_gain=0.02
+        )
+        return cls._load_weights(net, weight_path, device)
 
     @staticmethod
     def _load_weights(net, path, device):
+        if not os.path.exists(path):
+            print(f"⚠️ [警告] 未找到权重文件: {path}，将返回未加载权重的模型。")
+            return net
+            
         device_obj = torch.device(device)
         state_dict = torch.load(path, map_location=device_obj, weights_only=True)
         if hasattr(state_dict, '_metadata'):

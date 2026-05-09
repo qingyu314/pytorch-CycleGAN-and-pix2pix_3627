@@ -1,5 +1,5 @@
 set -ex
 
-export CUDA_VISIBLE_DEVICES=5
-python train.py --dataroot ./datasets/face_deconvolution --name face_deconvolution --model cycle_gan --pool_size 50 --batch_size 2 --no_dropout  --use_wandb
+export CUDA_VISIBLE_DEVICES=2
+python train.py --dataroot ./datasets/koniq --name koniq_speckle --model cycle_gan --pool_size 50 --batch_size 4 --no_dropout  --use_wandb
 ```
