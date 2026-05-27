@@ -1,5 +1,7 @@
 # NR_IQA/model_factory.py
 import torch
+import torch.nn as nn
+import torch.nn.functional as F
 import sys
 import os
 
@@ -17,6 +19,9 @@ class ModelFactory:
                 input_nc=input_nc, output_nc=input_nc, ngf=64, netG='resnet_9blocks',
                 norm='instance', use_dropout=False, init_type='normal', init_gain=0.02
             )
+        elif model_type == "speckle_physical":
+            # 💡 实例化物理散斑模型
+            net = networks.SpecklePhysicalGenerator(kernel_size=31)
         else:
             raise ValueError(f"未知的生成器类型: {model_type}")
 
@@ -24,8 +29,6 @@ class ModelFactory:
 
     @classmethod
     def create_D_model(cls, netD_type: str, weight_path: str, device: str, input_nc: int, ndf: int, n_layers_D: int):
-        """动态构建判别器模型"""
-        # 注意: 判别器的输入通道通常是生成器的 input_nc (条件GAN是 input_nc + output_nc，但 CycleGAN 是 input_nc)
         net = networks.define_D(
             input_nc=input_nc, ndf=ndf, netD=netD_type, n_layers_D=n_layers_D,
             norm='instance', init_type='normal', init_gain=0.02
@@ -35,7 +38,7 @@ class ModelFactory:
     @staticmethod
     def _load_weights(net, path, device):
         if not os.path.exists(path):
-            print(f"⚠️ [警告] 未找到权重文件: {path}，将返回未加载权重的模型。")
+            print(f"⚠️ [警告] 未找到权重文件: {path}，将返回随机初始化的模型。")
             return net
             
         device_obj = torch.device(device)

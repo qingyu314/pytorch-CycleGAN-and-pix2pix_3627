@@ -1,124 +1,132 @@
-# NR_IQA/core_evaluator.py
 import torch
 import torch.nn.functional as F
 import numpy as np
-import math
+import scipy.ndimage as ndimage
 
 class DualGeneratorIQAEngine:
-    def __init__(self, netG_A, netG_B, netD_A=None, netD_B=None, is_physical=False, epsilon=0.1, device='cuda:0'):
-        """
-        netD_A: 判别器 A (判断是否属于高质量域)
-        netD_B: 判别器 B (判断是否属于低质量伪影域)
-        """
+    def __init__(self, netG_G, netG_F, netD_Y, eval_mode='rank_weighted', epsilon=1e-8, device='cuda:0'):
         self.device = torch.device(device if torch.cuda.is_available() else 'cpu')
-        self.is_physical = is_physical
         
-        self.netG_A = netG_A.to(self.device).eval() if netG_A is not None else None
-        self.netG_B = netG_B.to(self.device).eval()
-
-        self.netD_A = netD_A.to(self.device).eval() if netD_A is not None else None
-        self.netD_B = netD_B.to(self.device).eval() if netD_B is not None else None
+        self.netG_G = netG_G.to(self.device).eval()
+        self.netG_F = netG_F.to(self.device).eval()
+        self.netD_Y = netD_Y.to(self.device).eval()
 
         self.epsilon = epsilon 
+        self.eval_mode = eval_mode 
+        
+        # 💡 核心修改：保存用于边界钳制的极端阈值
+        self.S_deg_max = None  # 低质量的上限 (最轻微的伪影边界)
+        self.S_res_min = None  # 高质量的下限 (最严重的伪影边界)
 
-    def _get_discriminator_score(self, netD, img_tensor):
-        """解析 PatchGAN 输出为 0~1 标量"""
-        if netD is None:
-            return 0.5 
-            
-        d_out = netD(img_tensor)
-        if isinstance(d_out, list):
-            d_val = sum([torch.mean(out).item() for out in d_out]) / len(d_out)
+    def set_degraded_reference_bounds(self, scores_list):
+        """配置低质量参考范围，并锁定范围的最大值作为兜底上限"""
+        if not scores_list:
+            return None
+        self.S_deg_max = float(np.max(scores_list))
+        return float(np.min(scores_list)), self.S_deg_max, float(np.mean(scores_list))
+
+    def set_restored_reference_bounds(self, scores_list):
+        """配置高质量参考范围，并锁定范围的最小值作为兜底下限"""
+        if not scores_list:
+            return None
+        self.S_res_min = float(np.min(scores_list))
+        return self.S_res_min, float(np.max(scores_list)), float(np.mean(scores_list))
+
+    def _calculate_artifact_score(self, d_out, min_area=5, alpha=0.5, lambda_weight=1.0):
+        """降序积分与连通域面积过滤算法"""
+        d_flat = d_out.view(-1)
+        M = d_flat.size(0)
+        
+        mask_np = (d_out < 0).cpu().numpy()
+        if mask_np.ndim == 4:
+            mask_2d = mask_np[0, 0]
+        elif mask_np.ndim == 3:
+            mask_2d = mask_np[0]
         else:
-            d_val = torch.mean(d_out).item()
+            mask_2d = mask_np.squeeze()
+        
+        labeled_array, num_features = ndimage.label(mask_2d)
+        valid_mask_2d = np.zeros_like(mask_2d, dtype=bool)
+        for i in range(1, num_features + 1):
+            component_mask = (labeled_array == i)
+            if np.sum(component_mask) >= min_area:
+                valid_mask_2d |= component_mask
+                
+        valid_mask_flat = torch.from_numpy(valid_mask_2d).to(d_out.device).view(-1)
+        valid_vals = d_flat[valid_mask_flat]
+        N = valid_vals.size(0)
+        
+        if N == 0:
+            return 0.0
             
-        return max(0.0, min(1.0, d_val))
+        A = N / M
+        V_abs = torch.abs(valid_vals)
+        V_sorted, _ = torch.sort(V_abs, descending=True)
+        
+        ranks = torch.arange(1, N + 1, device=d_out.device).float()
+        weights = torch.pow(ranks / M, -alpha)
+        
+        integral_term = torch.sum((V_sorted / M) * weights)
+        D = A + lambda_weight * integral_term.item()
+        
+        return -D
 
     def evaluate_tensor(self, img_tensor: torch.Tensor):
         img_tensor = img_tensor.to(self.device)
 
         with torch.no_grad():
-            # ================== 1. 获取基础网络输出 ==================
-            fake_A_tensor = self.netG_B(img_tensor) 
-            loss_restore = F.l1_loss(img_tensor, fake_A_tensor).item() 
-            d_A_val = self._get_discriminator_score(self.netD_A, img_tensor)
+            fake_Y_tensor = self.netG_G(img_tensor) 
+            fake_X_tensor = self.netG_F(img_tensor) 
+
+            # 计算各个基准点的动态得分
+            d_out_test = self.netD_Y(img_tensor)
+            if isinstance(d_out_test, list): d_out_test = d_out_test[-1]
+            S_test = self._calculate_artifact_score(d_out_test)
+
+            d_out_Y = self.netD_Y(fake_Y_tensor)
+            if isinstance(d_out_Y, list): d_out_Y = d_out_Y[-1]
+            S_deg = self._calculate_artifact_score(d_out_Y)
+
+            d_out_X = self.netD_Y(fake_X_tensor)
+            if isinstance(d_out_X, list): d_out_X = d_out_X[-1]
+            S_res = self._calculate_artifact_score(d_out_X)
+
+            # 仅作记录和对比使用的原始动态分 (不再作为触发条件)
+            denominator_dyn = S_res - S_deg
+            dynamic_score = 50.0 if abs(denominator_dyn) < self.epsilon else (S_test - S_deg) / denominator_dyn * 100.0
+
+            # 💡 核心修改：动态边界钳制逻辑
+            # 取 min: 如果 S_deg > S_deg_max，则被压制回 S_deg_max。如果极小(极差)，则保留原值(下不封底)。
+            applied_min = min(S_deg, self.S_deg_max) if self.S_deg_max is not None else S_deg
             
-            # 防御性微小常量，防止 0^D 出现数学异常，也为极其完美的重构提供一个底线
-            epsilon = 1e-4  
+            # 取 max: 如果 S_res < S_res_min，则被拉抬回 S_res_min。如果极大(极好)，则保留原值(上不封顶)。
+            applied_max = max(S_res, self.S_res_min) if self.S_res_min is not None else S_res
             
-            # 将 L1 loss (理论最大值为 2.0) 归一化到 (0, 1] 区间
-            # 这是乘幂公式能够完美运作的数学基石！
-            norm_L_restore = min(1.0, (loss_restore / 2.0) + epsilon)
+            # 自动判断是否触发了兜底机制 (值被钳制即算触发)
+            used_ref = (applied_min != S_deg) or (applied_max != S_res)
 
-            # === 💡 核心：用户独创的【判别器指数加权法】 ===
-            # D_A 越接近 0 (越像伪影)，F_restore 越会被强行拉升至 1.0 (最大惩罚)
-            F_restore = math.pow(norm_L_restore, d_A_val)
-
-            loss_degrade = None
-            d_B_val = None
-            raw_index = F_restore # 用于可视化记录
-
-            # ================== 2. 分支计算 ==================
-            if not self.is_physical:
-                # 【普通双向对抗模式】
-                fake_B_tensor = self.netG_A(img_tensor) 
-                loss_degrade = F.l1_loss(img_tensor, fake_B_tensor).item()
-                d_B_val = self._get_discriminator_score(self.netD_B, img_tensor)
-                
-                # 同理归一化
-                norm_L_degrade = min(1.0, (loss_degrade / 2.0) + epsilon)
-                
-                # 依然使用你天才般的判别器指数加权法
-                F_degrade = math.pow(norm_L_degrade, d_B_val)
-                
-                # 1. 算出原始的 0~1 比例 (此比例天然具有 Sigmoid 属性，中心陡峭)
-                raw_ratio = F_degrade / (F_restore + F_degrade + 1e-8)
-                
-                # === 💡 核心数学重构：引入反S型多项式映射 (中间平缓，两端陡峭) ===
-                # alpha 控制压平的范围与力度。
-                # alpha = 1.0：完全线性（无变化）
-                # alpha = 3.0：经典三次方（强效平滑中间地带）
-                # alpha = 5.0：极度平滑（让 30~70 分的图极多，只有极品才给高分）
-                alpha = 3.0 
-                
-                # 将 0~1 的比率平移到 -1~1 的对称区间
-                centered_r = 2.0 * raw_ratio - 1.0
-                
-                # 执行奇次幂运算 (math.copysign 保留了正负号，极大拉平了接近 0 的中心区)
-                mapped_r = math.copysign(math.pow(abs(centered_r), alpha), centered_r)
-                
-                # 2. 将 -1~1 重新映射回 0~100 的最终分数
-                final_score = (mapped_r + 1.0) / 2.0 * 100.0
-                
-                raw_index = raw_ratio # 记录原始比例用于对比
-                
+            # 最终分数结算
+            denominator_ref = applied_max - applied_min
+            if abs(denominator_ref) < self.epsilon:
+                final_score = 50.0
             else:
-                # 【物理单向模式】
-                fake_B_tensor = img_tensor 
-                
-                # 单向模式同理：F_restore 原本是越小越好 (靠近0得100分)
-                raw_ratio = 1.0 - F_restore
-                
-                alpha = 3.0
-                centered_r = 2.0 * raw_ratio - 1.0
-                mapped_r = math.copysign(math.pow(abs(centered_r), alpha), centered_r)
-                final_score = (mapped_r + 1.0) / 2.0 * 100.0
+                final_score = (S_test - applied_min) / denominator_ref * 100.0
 
-            # 最终界限保护
             quality_score = max(0.0, min(100.0, final_score))
             defect_score = 100.0 - quality_score
             
-            # === 💡 收集用于可视化的原始数据 ===
             raw_metrics = {
-                'L_restore': loss_restore,
-                'L_degrade': loss_degrade,
-                'D_A': d_A_val,
-                'D_B': d_B_val,
-                'Raw_Index': raw_index # 记录中间变量
+                'S_test': S_test,
+                'S_deg': S_deg,             # 原始生成器退化分
+                'S_res': S_res,             # 原始生成器修复分
+                'S_min': applied_min,       # 实际使用的计算下界
+                'S_max': applied_max,       # 实际使用的计算上界
+                'Dynamic_Score': dynamic_score,
+                'Used_Ref': used_ref,       # 只要有一端越界，此标志即为 True
+                'Final_Score': quality_score 
             }
 
-        return quality_score, defect_score, fake_B_tensor, fake_A_tensor, raw_metrics
-        
+        return quality_score, defect_score, fake_Y_tensor, fake_X_tensor, raw_metrics
     @staticmethod
     def tensor2im(image_tensor, imtype=np.uint8):
         image_tensor = image_tensor.data[0] if len(image_tensor.shape) == 4 else image_tensor.data
