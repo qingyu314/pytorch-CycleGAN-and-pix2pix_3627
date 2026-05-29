@@ -16,17 +16,33 @@ def main():
     model_GF_path = os.path.join(opt.checkpoints_dir, 'latest_net_G_B.pth')
     model_DY_path = os.path.join(opt.checkpoints_dir, 'latest_net_D_B.pth')
 
-    print(f"\n>> 初始化数据管线 (模式: {opt.eval_mode})...")
+    print(f"\n>> 初始化数据管线 (模式: {opt.metric_strategy})...")
     preprocessor = DataPreprocessorFactory.get_preprocessor(opt.input_nc)
     
     netG_G = ModelFactory.create_G_model(opt.model_type_A, model_GG_path, opt.device, opt.input_nc)
     netG_F = ModelFactory.create_G_model(opt.model_type_B, model_GF_path, opt.device, opt.input_nc)
-    netD_Y = ModelFactory.create_D_model(opt.netD, model_DY_path, opt.device, opt.input_nc, opt.ndf, opt.n_layers_D)
+    netD_X = ModelFactory.create_D_model(opt.netD, model_DY_path, opt.device, opt.input_nc, opt.ndf, opt.n_layers_D)
 
-    evaluator = DualGeneratorIQAEngine(netG_G=netG_G, netG_F=netG_F, netD_Y=netD_Y, eval_mode=opt.eval_mode, device=opt.device)
+    # 替换掉原本传入的 eval_mode
+    evaluator = DualGeneratorIQAEngine(
+        netG_G=netG_G, 
+        netG_F=netG_F, 
+        netD_X=netD_X, 
+        metric_strategy=opt.metric_strategy,         # 传入当前策略
+        use_dynamic_bounds=opt.use_dynamic_bounds,   # 传入映射开关
+        device=opt.device
+    )
 
     valid_extensions = ('.png', '.jpg', '.jpeg', '.bmp', '.tif')
-    wandb_config_update = {"Eval_Mode": opt.eval_mode, "Fallback_Strategy": "Boundary Clamping"}
+    
+    wandb_config_update = {
+        "Metric_Strategy": opt.metric_strategy, 
+        "Use_Dynamic_Bounds": opt.use_dynamic_bounds,
+        "Fallback_Strategy": "Boundary Clamping"
+    }
+
+    # 为了终端显示清晰，可以在 wandb.init 的 name 参数处稍微改动一下
+    wandb.init(project=opt.project_name, name=f"Eval_{opt.metric_strategy}_{os.path.basename(opt.checkpoints_dir.strip('/'))}")
 
     # 扫描低质量参考文件夹
     if hasattr(opt, 'ref_dir_deg') and opt.ref_dir_deg and os.path.exists(opt.ref_dir_deg):
@@ -37,7 +53,7 @@ def main():
                 p = os.path.join(opt.ref_dir_deg, img_name)
                 t = DataPreprocessorFactory.load_and_process(p, preprocessor)
                 with torch.no_grad():
-                    d_out = evaluator.netD_Y(t.to(evaluator.device))
+                    d_out = evaluator.netD_X(t.to(evaluator.device))
                     if isinstance(d_out, list): d_out = d_out[-1]
                     score = evaluator._calculate_artifact_score(d_out)
                     deg_scores.append(score)
@@ -57,7 +73,7 @@ def main():
                 p = os.path.join(opt.ref_dir_res, img_name)
                 t = DataPreprocessorFactory.load_and_process(p, preprocessor)
                 with torch.no_grad():
-                    d_out = evaluator.netD_Y(t.to(evaluator.device))
+                    d_out = evaluator.netD_X(t.to(evaluator.device))
                     if isinstance(d_out, list): d_out = d_out[-1]
                     score = evaluator._calculate_artifact_score(d_out)
                     res_scores.append(score)
@@ -68,7 +84,7 @@ def main():
     else:
         print("\n⚠️ [提示] 未提供高质量参考文件夹，纯动态上界。")
 
-    wandb.init(project=opt.project_name, name=f"Eval_{opt.eval_mode}_{os.path.basename(opt.checkpoints_dir.strip('/'))}")
+    wandb.init(project=opt.project_name, name=f"Eval_{opt.metric_strategy}_{os.path.basename(opt.checkpoints_dir.strip('/'))}")
     wandb.config.update(wandb_config_update) 
     
     eval_table = wandb.Table(columns=[

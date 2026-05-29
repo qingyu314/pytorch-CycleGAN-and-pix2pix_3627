@@ -2,7 +2,7 @@
 
 set -ex
 
-export CUDA_VISIBLE_DEVICES=0
+export CUDA_VISIBLE_DEVICES=2
 
 # 执行训练指令
 python train.py \
@@ -13,9 +13,9 @@ python train.py \
     --output_nc 3 \
     --dataset_mode ultrasound2 \
     --pool_size 50 \
-    --batch_size 4 \
+    --batch_size 8 \
     --no_dropout \
+    --continue_train \
+    --epoch_count 131 \
     --use_wandb
 
-    # --continue_train \
-    # --epoch_count 121 \

@@ -24,12 +24,17 @@ class IQAOptions:
         self.parser.add_argument('--ndf', type=int, default=64, help='判别器基础通道数')
         self.parser.add_argument('--n_layers_D', type=int, default=3, help='判别器层数')
         self.parser.add_argument('--device', type=str, default='cuda:0', help='运行设备: cuda:0 或 cpu')
-        
-        # 💡 新增特征提取策略开关
-        self.parser.add_argument('--eval_mode', type=str, default='rank_weighted', choices=['rank_weighted', 'global_mean'], 
-                                 help='特征池化策略: 局部锚定(bottom_k) 或 全局均值(global_mean)')
-        
+
         self.parser.add_argument('--project_name', type=str, default='IQA_Evaluation', help='WandB 项目名称')
+
+        # 消融
+        # 💡 [核心修改 1] 特征聚合与打分策略开关 (完美对应消融实验四步曲)
+        self.parser.add_argument('--metric_strategy', type=str, default='area_weighted', 
+                                 choices=['residual', 'global_mean', 'area_only', 'area_weighted'], 
+                                 help='打分策略: residual(残差 Baseline), global_mean(均值 变体A), area_only(面积 变体B), area_weighted(加权积分 变体C)')
+        
+        # 💡 [核心修改 2] 动态边界映射开关 (本次消融实验中请全程保持开启)
+        self.parser.add_argument('--use_dynamic_bounds', type=bool, default=True, help='是否启用双生成器进行映射打分')
 
     def parse(self):
         opt = self.parser.parse_args()

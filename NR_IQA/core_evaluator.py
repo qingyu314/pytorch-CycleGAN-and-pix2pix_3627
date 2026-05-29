@@ -4,16 +4,17 @@ import numpy as np
 import scipy.ndimage as ndimage
 
 class DualGeneratorIQAEngine:
-    def __init__(self, netG_G, netG_F, netD_Y, eval_mode='rank_weighted', epsilon=1e-8, device='cuda:0'):
+    def __init__(self, netG_G, netG_F, netD_X, metric_strategy='area_weighted', use_dynamic_bounds=True, epsilon=1e-8, device='cuda:0'):
         self.device = torch.device(device if torch.cuda.is_available() else 'cpu')
         
         self.netG_G = netG_G.to(self.device).eval()
         self.netG_F = netG_F.to(self.device).eval()
-        self.netD_Y = netD_Y.to(self.device).eval()
+        self.netD_X = netD_X.to(self.device).eval()
 
         self.epsilon = epsilon 
-        self.eval_mode = eval_mode 
-        
+        self.metric_strategy = metric_strategy          # 新增：特征聚合策略
+        self.use_dynamic_bounds = use_dynamic_bounds    # 新增：双界映射开关
+
         # 💡 核心修改：保存用于边界钳制的极端阈值
         self.S_deg_max = None  # 低质量的上限 (最轻微的伪影边界)
         self.S_res_min = None  # 高质量的下限 (最严重的伪影边界)
@@ -33,7 +34,11 @@ class DualGeneratorIQAEngine:
         return self.S_res_min, float(np.max(scores_list)), float(np.mean(scores_list))
 
     def _calculate_artifact_score(self, d_out, min_area=5, alpha=0.5, lambda_weight=1.0):
-        """降序积分与连通域面积过滤算法"""
+        # 💡 [变体 A] 全局均值：直接对整个特征矩阵取均值
+        if self.metric_strategy == 'global_mean':
+            return torch.mean(d_out).item() 
+
+        # --- 以下为连通域面积提取共有逻辑 (对应变体B和C) ---
         d_flat = d_out.view(-1)
         M = d_flat.size(0)
         
@@ -59,7 +64,13 @@ class DualGeneratorIQAEngine:
         if N == 0:
             return 0.0
             
-        A = N / M
+        A = N / M # 伪影面积占比
+
+        # 💡 [变体 B] 仅面积：不看数值大小，面积越大返回的分数越负
+        if self.metric_strategy == 'area_only':
+            return -A 
+
+        # 💡 [变体 C] 面积 + 强度降序积分 (原版完整逻辑)
         V_abs = torch.abs(valid_vals)
         V_sorted, _ = torch.sort(V_abs, descending=True)
         
@@ -70,42 +81,66 @@ class DualGeneratorIQAEngine:
         D = A + lambda_weight * integral_term.item()
         
         return -D
-
+        
     def evaluate_tensor(self, img_tensor: torch.Tensor):
         img_tensor = img_tensor.to(self.device)
 
         with torch.no_grad():
+            # 无论什么策略，先生成 Y域 (退化) 和 X域 (修复) 的两个基准图
             fake_Y_tensor = self.netG_G(img_tensor) 
             fake_X_tensor = self.netG_F(img_tensor) 
 
-            # 计算各个基准点的动态得分
-            d_out_test = self.netD_Y(img_tensor)
+            # =========================================================
+            # 💡 [Baseline] 纯像素残差双向打分 (彻底绕开判别器 D_X)
+            # =========================================================
+            if self.metric_strategy == 'residual':
+                # 计算 L1 绝对值距离 (MAE)
+                D_res = torch.mean(torch.abs(img_tensor - fake_X_tensor)).item()
+                D_deg = torch.mean(torch.abs(img_tensor - fake_Y_tensor)).item()
+                
+                # 相对距离映射公式：若完美无瑕，像fake_X，D_res接近0，得分接近100
+                final_score = (D_deg / (D_deg + D_res + self.epsilon)) * 100.0
+                
+                raw_metrics = {
+                    'S_test': 0, 'S_deg': D_deg, 'S_res': D_res,
+                    'S_min': 0, 'S_max': D_deg + D_res, 'Dynamic_Score': final_score,
+                    'Used_Ref': False, 'Final_Score': final_score 
+                }
+                quality_score = max(0.0, min(100.0, final_score))
+                return quality_score, 100.0 - quality_score, fake_Y_tensor, fake_X_tensor, raw_metrics
+
+            # =========================================================
+            # 💡 以下为经过判别器 D_X 的策略 (变体 A / B / C)
+            # =========================================================
+            d_out_test = self.netD_X(img_tensor)
             if isinstance(d_out_test, list): d_out_test = d_out_test[-1]
             S_test = self._calculate_artifact_score(d_out_test)
 
-            d_out_Y = self.netD_Y(fake_Y_tensor)
+            # 防呆设计：如果用户关掉了双生成器映射，直接返回绝对分
+            if not self.use_dynamic_bounds:
+                raw_metrics = {
+                    'S_test': S_test, 'S_deg': 0, 'S_res': 0, 'S_min': 0, 'S_max': 0, 
+                    'Dynamic_Score': S_test, 'Used_Ref': False, 'Final_Score': S_test 
+                }
+                return S_test, 0.0, fake_Y_tensor, fake_X_tensor, raw_metrics
+
+            # 正常执行双向打分及高级边界钳制策略
+            d_out_Y = self.netD_X(fake_Y_tensor)
             if isinstance(d_out_Y, list): d_out_Y = d_out_Y[-1]
             S_deg = self._calculate_artifact_score(d_out_Y)
 
-            d_out_X = self.netD_Y(fake_X_tensor)
+            d_out_X = self.netD_X(fake_X_tensor)
             if isinstance(d_out_X, list): d_out_X = d_out_X[-1]
             S_res = self._calculate_artifact_score(d_out_X)
 
-            # 仅作记录和对比使用的原始动态分 (不再作为触发条件)
+            # --- 下方保留你原有的动态边界钳制逻辑 ---
             denominator_dyn = S_res - S_deg
             dynamic_score = 50.0 if abs(denominator_dyn) < self.epsilon else (S_test - S_deg) / denominator_dyn * 100.0
 
-            # 💡 核心修改：动态边界钳制逻辑
-            # 取 min: 如果 S_deg > S_deg_max，则被压制回 S_deg_max。如果极小(极差)，则保留原值(下不封底)。
             applied_min = min(S_deg, self.S_deg_max) if self.S_deg_max is not None else S_deg
-            
-            # 取 max: 如果 S_res < S_res_min，则被拉抬回 S_res_min。如果极大(极好)，则保留原值(上不封顶)。
             applied_max = max(S_res, self.S_res_min) if self.S_res_min is not None else S_res
-            
-            # 自动判断是否触发了兜底机制 (值被钳制即算触发)
             used_ref = (applied_min != S_deg) or (applied_max != S_res)
 
-            # 最终分数结算
             denominator_ref = applied_max - applied_min
             if abs(denominator_ref) < self.epsilon:
                 final_score = 50.0
@@ -116,17 +151,12 @@ class DualGeneratorIQAEngine:
             defect_score = 100.0 - quality_score
             
             raw_metrics = {
-                'S_test': S_test,
-                'S_deg': S_deg,             # 原始生成器退化分
-                'S_res': S_res,             # 原始生成器修复分
-                'S_min': applied_min,       # 实际使用的计算下界
-                'S_max': applied_max,       # 实际使用的计算上界
-                'Dynamic_Score': dynamic_score,
-                'Used_Ref': used_ref,       # 只要有一端越界，此标志即为 True
-                'Final_Score': quality_score 
+                'S_test': S_test, 'S_deg': S_deg, 'S_res': S_res, 'S_min': applied_min, 'S_max': applied_max,
+                'Dynamic_Score': dynamic_score, 'Used_Ref': used_ref, 'Final_Score': quality_score 
             }
 
         return quality_score, defect_score, fake_Y_tensor, fake_X_tensor, raw_metrics
+
     @staticmethod
     def tensor2im(image_tensor, imtype=np.uint8):
         image_tensor = image_tensor.data[0] if len(image_tensor.shape) == 4 else image_tensor.data

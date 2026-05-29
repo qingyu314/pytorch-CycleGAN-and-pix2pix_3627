@@ -11,10 +11,10 @@ mkdir -p ~/LQW/my_temp
 export TMPDIR=~/LQW/my_temp
 export CUDA_VISIBLE_DEVICES=2
 python NR_IQA/main_iqa.py \
-  --checkpoints_dir ./checkpoints/multi_usdata2 \
-  --test_dir /data0/users/xiazhendong/LQW/preprocessor_cyclegan/multi_usdata_bibm/us_IQA_good \
+  --checkpoints_dir ./checkpoints/us_bibm2 \
+  --test_dir /data0/users/xiazhendong/LQW/preprocessor_cyclegan/multi_usdata_bibm/us_IQA_bad \
   --input_nc 1 \
-  --project_name IQA_3type_testA_all
+  --project_name IQA_3type_testB_all
 
   # --ref_dir_res ./NR_IQA/hq_ref \
   # --ref_dir_deg ./NR_IQA/lq_ref \
