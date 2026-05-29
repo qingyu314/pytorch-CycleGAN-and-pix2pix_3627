@@ -35,14 +35,34 @@ def main():
 
     valid_extensions = ('.png', '.jpg', '.jpeg', '.bmp', '.tif')
     
-    wandb_config_update = {
+    if opt.run_name:
+        actual_run_name = opt.run_name
+    else:
+        # 如果未指定，则自动组合：策略名称 + 测试文件夹末尾名
+        # 例如：residual_test_dir 或 area_weighted_us_good
+        test_dir_tail = os.path.basename(opt.test_dir.strip('/'))
+        actual_run_name = f"{opt.metric_strategy}_{test_dir_tail}"
+
+    # 打印提示，方便在终端确认
+    print(f"\n>> 📊 正在初始化 WandB 日志...")
+    print(f"   [项目 Project]: {opt.project_name}")
+    print(f"   [小分类 Group]: {opt.wandb_group if opt.wandb_group else '未分组合并'}")
+    print(f"   [运行 Run Name]: {actual_run_name}")
+
+    # 初始化 wandb，正式引入 group 参数进行小分类隔离
+    wandb.init(
+        project=opt.project_name, 
+        group=opt.wandb_group,  # 💡 这里是实现小分类的关键
+        name=actual_run_name
+    )
+    
+    # 同步更新配置字典
+    wandb_config_update.update({
         "Metric_Strategy": opt.metric_strategy, 
         "Use_Dynamic_Bounds": opt.use_dynamic_bounds,
-        "Fallback_Strategy": "Boundary Clamping"
-    }
-
-    # 为了终端显示清晰，可以在 wandb.init 的 name 参数处稍微改动一下
-    wandb.init(project=opt.project_name, name=f"Eval_{opt.metric_strategy}_{os.path.basename(opt.checkpoints_dir.strip('/'))}")
+        "Test_Directory": opt.test_dir
+    })
+    wandb.config.update(wandb_config_update)
 
     # 扫描低质量参考文件夹
     if hasattr(opt, 'ref_dir_deg') and opt.ref_dir_deg and os.path.exists(opt.ref_dir_deg):

@@ -27,6 +27,14 @@ class IQAOptions:
 
         self.parser.add_argument('--project_name', type=str, default='IQA_Evaluation', help='WandB 项目名称')
 
+        # 💡 [新增 WandB 小分类参数]
+        self.parser.add_argument('--wandb_group', type=str, default=None, 
+                                 help='WandB 小分类/实验组名称 (如 High_Quality_Test, Low_Quality_Test, Ablation_Study)')
+        
+        # 💡 [新增 WandB 单次运行自定义名称]
+        self.parser.add_argument('--run_name', type=str, default=None, 
+                                 help='自定义单次运行的名称。如果不指定，系统将根据策略自动生成')
+
         # 消融
         # 💡 [核心修改 1] 特征聚合与打分策略开关 (完美对应消融实验四步曲)
         self.parser.add_argument('--metric_strategy', type=str, default='area_weighted', 

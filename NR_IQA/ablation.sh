@@ -7,5 +7,8 @@ python NR_IQA/main_iqa.py \
   --test_dir /data0/users/xiazhendong/LQW/preprocessor_cyclegan/multi_usdata_bibm/us_IQA_good \
   --metric_strategy residual \
   --input_nc 1 \
-  --project_name IQA_3type_testA_all
+  --project_name ablation_study_iqa \
+  --wandb_group Residual_Test \
+  --run_name Good_Quality_Residual
+
 
