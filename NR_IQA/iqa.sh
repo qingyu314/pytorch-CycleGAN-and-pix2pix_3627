@@ -9,12 +9,14 @@
 set -ex
 mkdir -p ~/LQW/my_temp
 export TMPDIR=~/LQW/my_temp
-export CUDA_VISIBLE_DEVICES=2
+export CUDA_VISIBLE_DEVICES=1
 python NR_IQA/main_iqa.py \
-  --checkpoints_dir ./checkpoints/us_bibm2 \
-  --test_dir /data0/users/xiazhendong/LQW/preprocessor_cyclegan/multi_usdata_bibm/us_IQA_bad \
+  --checkpoints_dir ./checkpoints/eyeq_nc1 \
+  --test_dir /data0/users/xiazhendong/LQW/pytorch-CycleGAN-and-pix2pix/datasets/EyeQ/testB \
   --input_nc 1 \
-  --project_name IQA_3type_testB_all
+  --project_name eyeq_iqa_nc1 \
+  --wandb_group test \
+  --run_name bad
 
   # --ref_dir_res ./NR_IQA/hq_ref \
   # --ref_dir_deg ./NR_IQA/lq_ref \

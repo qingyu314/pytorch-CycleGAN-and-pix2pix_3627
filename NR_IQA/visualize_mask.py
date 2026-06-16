@@ -88,11 +88,11 @@ def main():
     # ==========================================================
     # 1. 参数配置 (根据你的实际路径修改)
     # ==========================================================
-    checkpoints_dir = './checkpoints/us_bibm3type'  # 模型权重目录
+    checkpoints_dir = './checkpoints/eyeq_nc1'  # 模型权重目录
     
     # 同时输入伪影图和修复图的路径
-    artifact_image_path = '/data0/users/xiazhendong/LQW/preprocessor_cyclegan/multi_usdata_bibm/us_good/18_topcut_single.png'
-    restored_image_path = '/data0/users/xiazhendong/LQW/preprocessor_cyclegan/multi_usdata_bibm/us_good/18_topcut_single.png' 
+    artifact_image_path = '/data0/users/xiazhendong/LQW/pytorch-CycleGAN-and-pix2pix/datasets/EyeQ/testB/4_left.png'
+    restored_image_path = '/data0/users/xiazhendong/LQW/pytorch-CycleGAN-and-pix2pix/datasets/EyeQ/testB/4_left.png'
     
     save_dir = './NR_IQA/mask_img'                     # 输出目录
     os.makedirs(save_dir, exist_ok=True)

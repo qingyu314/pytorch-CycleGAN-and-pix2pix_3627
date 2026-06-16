@@ -1,5 +1,9 @@
 # NR_IQA/option_iqa.py
 import argparse
+try:
+    from metric_strategies import AVAILABLE_STRATEGIES
+except ImportError:
+    from NR_IQA.metric_strategies import AVAILABLE_STRATEGIES
 
 class IQAOptions:
     def __init__(self):
@@ -38,8 +42,8 @@ class IQAOptions:
         # 消融
         # 💡 [核心修改 1] 特征聚合与打分策略开关 (完美对应消融实验四步曲)
         self.parser.add_argument('--metric_strategy', type=str, default='area_weighted', 
-                                 choices=['residual', 'global_mean', 'area_only', 'area_weighted'], 
-                                 help='打分策略: residual(残差 Baseline), global_mean(均值 变体A), area_only(面积 变体B), area_weighted(加权积分 变体C)')
+                                 choices="contrast_projection", 
+                                 help='打分策略: residual/global_mean/area_only/area_weighted，以及三矩阵差分策略')
         
         # 💡 [核心修改 2] 动态边界映射开关 (本次消融实验中请全程保持开启)
         self.parser.add_argument('--use_dynamic_bounds', type=bool, default=True, help='是否启用双生成器进行映射打分')

@@ -1,4 +1,3 @@
-# NR_IQA_1/main_iqa.py
 import os
 import csv 
 import numpy as np
@@ -34,6 +33,13 @@ def main():
     )
 
     valid_extensions = ('.png', '.jpg', '.jpeg', '.bmp', '.tif')
+
+        # 同步更新配置字典
+    wandb_config_update={
+        "Metric_Strategy": opt.metric_strategy, 
+        "Use_Dynamic_Bounds": opt.use_dynamic_bounds,
+        "Test_Directory": opt.test_dir
+    }
     
     if opt.run_name:
         actual_run_name = opt.run_name
@@ -56,12 +62,7 @@ def main():
         name=actual_run_name
     )
     
-    # 同步更新配置字典
-    wandb_config_update.update({
-        "Metric_Strategy": opt.metric_strategy, 
-        "Use_Dynamic_Bounds": opt.use_dynamic_bounds,
-        "Test_Directory": opt.test_dir
-    })
+
     wandb.config.update(wandb_config_update)
 
     # 扫描低质量参考文件夹
@@ -163,7 +164,16 @@ def main():
     print("\n" + "="*45)
     print("📁 正在导出本地 CSV 数据文件...")
     if csv_records:
-        csv_filename = f"{opt.project_name}_results.csv"
+        import datetime
+        # 生成时间戳，格式如：20260415_143025
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        
+        # 处理可能为空的 group 名称
+        group_str = opt.wandb_group if opt.wandb_group else "NoGroup"
+        
+        # 拼接最终的 CSV 文件名
+        csv_filename = f"NR_IQA/log/{opt.project_name}_{group_str}_{actual_run_name}_{timestamp}.csv"
+        
         with open(csv_filename, mode='w', newline='', encoding='utf-8') as f:
             writer = csv.DictWriter(f, fieldnames=csv_records[0].keys())
             writer.writeheader()

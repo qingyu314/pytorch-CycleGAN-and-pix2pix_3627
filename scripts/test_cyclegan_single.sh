@@ -1,13 +1,14 @@
 set -ex
-export CUDA_VISIBLE_DEVICES=3
+mkdir -p ~/LQW/my_temp
+export TMPDIR=~/LQW/my_temp
+export CUDA_VISIBLE_DEVICES=1
 
 python test.py \
-  --dataroot /data0/users/xiazhendong/LQW/preprocessor_cyclegan/bibm26_test \
-  --name us_bibm \
+  --dataroot ./datasets/EyeQ \
+  --name eyeq_nc1 \
   --model test \
   --model_suffix _B \
   --input_nc 1 \
   --output_nc 1 \
   --no_dropout \
-  --results_dir ../preprocessor_cyclegan/bibm26_test \
   --num_test 5 
